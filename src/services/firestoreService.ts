@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -27,6 +28,7 @@ import {
 import { hashPassword, verifyPassword } from '../lib/crypto';
 import { detectTimestampFormat, parseFirestoreDate } from '../lib/dateUtils';
 import { db, handleFirestoreError, OperationType, withTransientRetry } from '../lib/firebase';
+import { isMemoLockedByStatus, normalizeMemoLocation } from '../lib/memoUtils';
 import type {
   DataLoadScope,
   DataLoadScopeMode,
@@ -35,6 +37,8 @@ import type {
   MemoCategory,
   MemoStatus,
   RepairMemo,
+  ServerMachineMemoItem,
+  ServerMachineSummary,
   SessionUser,
   TimestampLike,
   UserAccount,
@@ -644,6 +648,185 @@ export async function fetchRepairMemosFromServer(
       handleFirestoreError(error, OperationType.LIST, MEMOS_COLLECTION, activeUserId);
     }
   }
+}
+
+export async function fetchSingleMemoById(
+  memoDocId: string,
+  activeUserId?: string
+): Promise<RepairMemo | null> {
+  const ref = doc(db, MEMOS_COLLECTION, memoDocId);
+  try {
+    let snap;
+    try {
+      snap = await withTransientRetry(() => getDocFromServer(ref), 1, 600);
+    } catch {
+      snap = await getDoc(ref);
+    }
+    if (!snap.exists()) return null;
+    return normalizeMemoDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${MEMOS_COLLECTION}/${memoDocId}`,
+      activeUserId
+    );
+  }
+}
+
+export async function countExactMachineTitleFromServer(
+  machineTitle: string
+): Promise<number | null> {
+  const clean = machineTitle.trim();
+  if (!clean) return null;
+  try {
+    const q = query(collection(db, MEMOS_COLLECTION), where('title', '==', clean));
+    const agg = await getCountFromServer(q);
+    return agg.data().count;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchServerMachineStats(
+  activeUserId?: string
+): Promise<{
+  machines: ServerMachineSummary[];
+  totalServerMemos: number;
+  fetchedAtMs: number;
+  fromCache: boolean;
+}> {
+  const memosRef = collection(db, MEMOS_COLLECTION);
+  let snap: QuerySnapshot;
+  let fromCache = false;
+
+  try {
+    snap = await withTransientRetry(() => getDocsFromServer(memosRef), 1, 700);
+  } catch (error) {
+    try {
+      snap = await getDocs(memosRef);
+      fromCache = true;
+    } catch {
+      handleFirestoreError(error, OperationType.LIST, MEMOS_COLLECTION, activeUserId);
+    }
+  }
+
+  interface Bucket {
+    key: string;
+    labelCounts: Map<string, number>;
+    totalCount: number;
+    activeCount: number;
+    finishedCount: number;
+    cancelledCount: number;
+    locations: Set<string>;
+    categories: Set<MemoCategory>;
+    lastReportedAtMs: number;
+    items: ServerMachineMemoItem[];
+  }
+
+  const buckets = new Map<string, Bucket>();
+
+  for (const d of snap.docs) {
+    const data = d.data() as Record<string, unknown>;
+    const rawTitle = String(data.title ?? '').trim().replace(/\s+/g, ' ');
+    const displayTitle = rawTitle || '(Tanpa Nama Mesin)';
+    const key = displayTitle.toLowerCase();
+
+    const category = normalizeCategory(data.category);
+    const status = normalizeStatus(data.status);
+    const location = normalizeMemoLocation(String(data.location ?? ''));
+    const reportedDate = parseFirestoreDate(data.reportedAt as TimestampLike);
+    const reportedAtMs = reportedDate ? reportedDate.getTime() : 0;
+
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        key,
+        labelCounts: new Map(),
+        totalCount: 0,
+        activeCount: 0,
+        finishedCount: 0,
+        cancelledCount: 0,
+        locations: new Set(),
+        categories: new Set(),
+        lastReportedAtMs: 0,
+        items: [],
+      };
+      buckets.set(key, bucket);
+    }
+
+    bucket.labelCounts.set(
+      displayTitle,
+      (bucket.labelCounts.get(displayTitle) ?? 0) + 1
+    );
+    bucket.totalCount += 1;
+
+    if (status === 'Dibatalkan') {
+      bucket.cancelledCount += 1;
+    } else if (isMemoLockedByStatus(status)) {
+      bucket.finishedCount += 1;
+    } else {
+      bucket.activeCount += 1;
+    }
+
+    if (location && location !== 'Lainnya') {
+      bucket.locations.add(location);
+    }
+    bucket.categories.add(category);
+    if (reportedAtMs > bucket.lastReportedAtMs) {
+      bucket.lastReportedAtMs = reportedAtMs;
+    }
+
+    bucket.items.push({
+      docId: d.id,
+      memoNumber: String(data.memoNumber ?? ''),
+      title: displayTitle,
+      category,
+      location,
+      status,
+      reportedAtMs,
+      technicianName: String(data.technicianName ?? ''),
+      reporterName: String(data.reporterName ?? ''),
+    });
+  }
+
+  const machines: ServerMachineSummary[] = Array.from(buckets.values()).map((b) => {
+    let bestLabel = b.key;
+    let bestCount = -1;
+    for (const [label, count] of b.labelCounts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestLabel = label;
+      }
+    }
+
+    b.items.sort((a, bItem) => bItem.reportedAtMs - a.reportedAtMs);
+
+    return {
+      key: b.key,
+      machineName: bestLabel,
+      totalCount: b.totalCount,
+      activeCount: b.activeCount,
+      finishedCount: b.finishedCount,
+      cancelledCount: b.cancelledCount,
+      locations: Array.from(b.locations),
+      categories: Array.from(b.categories),
+      lastReportedAtMs: b.lastReportedAtMs,
+      recentMemos: b.items.slice(0, 12),
+    };
+  });
+
+  machines.sort((a, b) => {
+    if (b.totalCount !== a.totalCount) return b.totalCount - a.totalCount;
+    return b.lastReportedAtMs - a.lastReportedAtMs;
+  });
+
+  return {
+    machines,
+    totalServerMemos: snap.size,
+    fetchedAtMs: Date.now(),
+    fromCache,
+  };
 }
 
 export function subscribeRepairMemos(

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Camera, Lock, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Camera, Cpu, Lock, X } from 'lucide-react';
 import {
   compressImageToDataUrl,
   generateMemoNumber,
@@ -7,7 +7,10 @@ import {
   MEMO_LOCATIONS,
   serializeActionLogs,
 } from '../lib/memoUtils';
-import { createRepairMemo } from '../services/firestoreService';
+import {
+  countExactMachineTitleFromServer,
+  createRepairMemo,
+} from '../services/firestoreService';
 import type { MemoCategory, RepairMemo, SessionUser } from '../types';
 
 interface CreateMemoModalProps {
@@ -37,6 +40,43 @@ export const CreateMemoModal: React.FC<CreateMemoModalProps> = ({
   const [compressingImg, setCompressingImg] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checkingServerCount, setCheckingServerCount] = useState(false);
+  const [serverCountInfo, setServerCountInfo] = useState<{
+    name: string;
+    count: number;
+  } | null>(null);
+
+  const knownMachineOptions = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>();
+    for (const m of existingMemos) {
+      const clean = m.title.trim().replace(/\s+/g, ' ');
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      const entry = map.get(key) ?? { name: clean, count: 0 };
+      entry.count += 1;
+      map.set(key, entry);
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [existingMemos]);
+
+  const loadedCountForTypedMachine = useMemo(() => {
+    const clean = machineName.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!clean) return 0;
+    return existingMemos.filter(
+      (m) => m.title.trim().replace(/\s+/g, ' ').toLowerCase() === clean
+    ).length;
+  }, [existingMemos, machineName]);
+
+  const handleCheckMachineServerCount = async () => {
+    const clean = machineName.trim();
+    if (!clean) return;
+    setCheckingServerCount(true);
+    const count = await countExactMachineTitleFromServer(clean);
+    setCheckingServerCount(false);
+    if (count !== null) {
+      setServerCountInfo({ name: clean, count });
+    }
+  };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -172,11 +212,46 @@ export const CreateMemoModal: React.FC<CreateMemoModalProps> = ({
             <input
               type="text"
               required
+              list="known-machines-list"
               value={machineName}
-              onChange={(e) => setMachineName(e.target.value)}
+              onChange={(e) => {
+                setMachineName(e.target.value);
+                setServerCountInfo(null);
+              }}
               placeholder="Contoh: Mesin Offset SM-74 / Mesin Foil 02"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-700 min-h-[42px]"
             />
+            <datalist id="known-machines-list">
+              {knownMachineOptions.map((opt) => (
+                <option key={opt.name} value={opt.name} />
+              ))}
+            </datalist>
+            {machineName.trim() && (
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Cpu className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0" />
+                  {serverCountInfo && serverCountInfo.name === machineName.trim() ? (
+                    <span className="font-semibold text-blue-700 dark:text-blue-400">
+                      Tercatat {serverCountInfo.count} memo di database server saat ini
+                    </span>
+                  ) : (
+                    <span>
+                      {loadedCountForTypedMachine > 0
+                        ? `${loadedCountForTypedMachine} memo termuat di periode aktif`
+                        : 'Belum ada memo termuat di periode aktif'}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCheckMachineServerCount}
+                  disabled={checkingServerCount}
+                  className="font-semibold text-blue-700 dark:text-blue-400 hover:underline disabled:opacity-60"
+                >
+                  {checkingServerCount ? 'Mengecek server...' : 'Cek total di server'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

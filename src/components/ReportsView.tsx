@@ -26,6 +26,7 @@ import type {
 } from '../types';
 import { AdminCleanupPanel } from './AdminCleanupPanel';
 import { DateFilterBar } from './DateFilterBar';
+import { MachineTrackerPanel } from './MachineTrackerPanel';
 import { StatusLabel } from './StatusLabel';
 
 interface ReportsViewProps {
@@ -35,6 +36,7 @@ interface ReportsViewProps {
   effectiveFetchRange: FetchRange;
   onDateFilterChange: (next: DateFilterState) => void;
   onCleanupCompleted?: () => void;
+  onOpenMemoByDocId?: (docId: string) => void;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
@@ -44,6 +46,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   effectiveFetchRange,
   onDateFilterChange,
   onCleanupCompleted,
+  onOpenMemoByDocId,
 }) => {
   const showTechnicianWorkload = canViewTechnicianWorkload(user);
   const showAdminCleanup = canManageDataCleanup(user);
@@ -338,6 +341,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           onCleanupCompleted={onCleanupCompleted ?? (() => {})}
         />
       )}
+
+      <MachineTrackerPanel
+        user={user}
+        onOpenMemoByDocId={onOpenMemoByDocId}
+      />
 
       <div
         className={

@@ -141,3 +141,28 @@ export interface AutoCleanupPolicy {
   lastRunAtMs: number | null;
   lastDeletedCount: number;
 }
+
+export interface ServerMachineMemoItem {
+  docId: string;
+  memoNumber: string;
+  title: string;
+  category: MemoCategory;
+  location: string;
+  status: MemoStatus;
+  reportedAtMs: number;
+  technicianName: string;
+  reporterName: string;
+}
+
+export interface ServerMachineSummary {
+  key: string;
+  machineName: string;
+  totalCount: number;
+  activeCount: number;
+  finishedCount: number;
+  cancelledCount: number;
+  locations: string[];
+  categories: MemoCategory[];
+  lastReportedAtMs: number;
+  recentMemos: ServerMachineMemoItem[];
+}

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Cpu,
   MapPin,
   PackageOpen,
   ShieldCheck,
@@ -32,6 +33,7 @@ interface DashboardViewProps {
   onSelectMemo: (memo: RepairMemo) => void;
   onNavigateToMemos: () => void;
   onSelectLocation?: (location: string, onlyToday: boolean) => void;
+  onOpenMachineTracker?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -44,6 +46,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectMemo,
   onNavigateToMemos,
   onSelectLocation,
+  onOpenMachineTracker,
 }) => {
   const [locationMode, setLocationMode] = useState<'today' | 'filter'>('today');
 
@@ -162,7 +165,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
             Ringkasan Perbaikan
@@ -173,6 +176,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               : `${user.fullName} · ${user.role} (Semua Kategori)`}
           </p>
         </div>
+
+        {onOpenMachineTracker && (
+          <button
+            type="button"
+            onClick={onOpenMachineTracker}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 min-h-[40px] self-start sm:self-auto"
+          >
+            <Cpu className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+            <span>Lacak Mesin (Server)</span>
+          </button>
+        )}
       </div>
 
       <DateFilterBar

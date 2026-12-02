@@ -17,6 +17,7 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CreateMemoModal } from './components/CreateMemoModal';
 import { DashboardView } from './components/DashboardView';
 import { LoginView } from './components/LoginView';
+import { MachineTrackerModal } from './components/MachineTrackerModal';
 import { MemoDetailModal } from './components/MemoDetailModal';
 import { MemoListView } from './components/MemoListView';
 import {
@@ -49,6 +50,7 @@ import {
   deleteMemosInBatches,
   fetchOldMemosForCleanup,
   fetchRepairMemosFromServer,
+  fetchSingleMemoById,
   loadCachedGlobalLoadScope,
   refreshSessionUser,
   saveGlobalLoadScope,
@@ -110,6 +112,8 @@ export default function App() {
 
   const [locationFilter, setLocationFilter] = useState<string>('ALL');
   const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
+  const [externalSelectedMemo, setExternalSelectedMemo] = useState<RepairMemo | null>(null);
+  const [showMachineTrackerModal, setShowMachineTrackerModal] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showProfileSheet, setShowProfileSheet] = useState(false);
   const [showQRModal, setShowQRModal] = useState(false);
@@ -333,9 +337,34 @@ export default function App() {
   }, [user?.userId, user?.role]);
 
   const selectedMemo = useMemo(
-    () => memos.find((m) => m._docId === selectedMemoId) ?? null,
-    [memos, selectedMemoId]
+    () =>
+      memos.find((m) => m._docId === selectedMemoId) ??
+      (externalSelectedMemo && externalSelectedMemo._docId === selectedMemoId
+        ? externalSelectedMemo
+        : null),
+    [memos, selectedMemoId, externalSelectedMemo]
   );
+
+  const handleOpenMemoByDocId = async (docId: string) => {
+    const existing = memos.find((m) => m._docId === docId);
+    if (existing) {
+      setExternalSelectedMemo(null);
+      setSelectedMemoId(existing._docId);
+      return;
+    }
+    if (!user) return;
+    try {
+      const fetched = await fetchSingleMemoById(docId, user.userId);
+      if (fetched) {
+        setExternalSelectedMemo(fetched);
+        setSelectedMemoId(fetched._docId);
+      }
+    } catch (err) {
+      setFirestoreError(
+        err instanceof Error ? err.message : 'Gagal membuka detail memo dari server.'
+      );
+    }
+  };
 
   const handleLoginSuccess = (loggedInUser: SessionUser) => {
     setMemos([]);
@@ -356,6 +385,8 @@ export default function App() {
     setUser(null);
     setMemos([]);
     setSelectedMemoId(null);
+    setExternalSelectedMemo(null);
+    setShowMachineTrackerModal(false);
     setCleanupBanner(null);
     setGlobalScopeFeedback(null);
     setDateFilter({ preset: 'all', startDate: '', endDate: '' });
@@ -661,6 +692,7 @@ export default function App() {
                 }
                 setActiveView('memos');
               }}
+              onOpenMachineTracker={() => setShowMachineTrackerModal(true)}
             />
           )}
 
@@ -687,6 +719,7 @@ export default function App() {
               effectiveFetchRange={effectiveFetchRange}
               onDateFilterChange={setDateFilter}
               onCleanupCompleted={() => syncFromServer(user.userId)}
+              onOpenMemoByDocId={handleOpenMemoByDocId}
             />
           )}
 
@@ -835,11 +868,22 @@ export default function App() {
         />
       )}
 
+      {showMachineTrackerModal && (
+        <MachineTrackerModal
+          user={user}
+          onClose={() => setShowMachineTrackerModal(false)}
+          onOpenMemoByDocId={handleOpenMemoByDocId}
+        />
+      )}
+
       {selectedMemo && (
         <MemoDetailModal
           user={user}
           memo={selectedMemo}
-          onClose={() => setSelectedMemoId(null)}
+          onClose={() => {
+            setSelectedMemoId(null);
+            setExternalSelectedMemo(null);
+          }}
         />
       )}
 
